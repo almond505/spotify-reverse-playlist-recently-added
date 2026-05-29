@@ -64,7 +64,7 @@ CURL_OPTIONS="--silent"
 # functions
 #
 usage() {
-	echo "usage: $0 <playlist-id> [new-playlist-name] [new-playlist-description]"
+	echo "usage: $0 <playlist-id> [new-playlist-name] [new-playlist-description] [existing-playlist-id]"
 	echo ""
 	echo "This script reverses the tracks in a playlist."
 	echo "The only required parameter is playlist-id."
@@ -75,11 +75,14 @@ usage() {
 	echo "description: '<current-description> (reversed)'"
 	echo "If you want to use something else then provide the parameters."
 	echo ""
+	echo "The 4th optional parameter is an existing playlist ID to resume appending to"
+	echo "(e.g. after a timeout). The script will skip already-added tracks and continue."
+	echo ""
 	echo "The easiest way to find the playlist-iduserid:"
 	echo "use the Spotify web player (https://open.spotify.com) and go to the playlist."
-	echo "For example: https://open.spotify.com/playlist/7DSznpxTfYe9h2S6lxLXar"
+	echo "For example: https://open.spotify.com/playlist/7DSznpxTfYe9h2S6LXlxar"
 	echo ""
-	echo "playlist-id -> 7DSznpxTfYe9h2S6lxLXar"
+	echo "playlist-id -> 7DSznpxTfYe9h2S6LXlxar"
 }
 
 checkForErrorInResponse() {
@@ -148,13 +151,18 @@ fi
 # 
 if [[ -n $2 ]]
 then
-	destination_playlist_name="${3}"
+	destination_playlist_name="${2}"
 	echo "destination_playlist_name: $destination_playlist_name"
 fi
 if [[ -n $3 ]]
 then
-	destination_playlist_description="${4}"
+	destination_playlist_description="${3}"
 	echo "destination_playlist_description: $destination_playlist_description"
+fi
+if [[ -n $4 ]]
+then
+	existing_destination_playlist_id="${4}"
+	echo "existing_destination_playlist_id: $existing_destination_playlist_id"
 fi
 
 #
@@ -263,19 +271,39 @@ tracks_reversed=$(printf '%s\n' ${all_tracks} | tac)
 echo "#tracks_reversed: $(printf '%s\n' "${tracks_reversed}" | wc -l | tr -d '[:space:]')"
 
 #
-# create a new playlist
+# create a new playlist or use existing one
 #
-body=$(jq --null-input --arg name "${destination_playlist_name}" --arg description "${destination_playlist_description}" '{name:$name, description:$description, public:true}')
-response=$(curl ${CURL_OPTIONS} --request POST "${SPOTIFY_API_BASE_URL}/users/${current_spotify_user_id}/playlists" --header "${SPOTIFY_ACCEPT_HEADER}" --header "${spotify_authorization_header}" --header "${SPOTIFY_CONTENT_TYPE_HEADER}" --data "${body}")
-checkForErrorInResponse "${response}"
-destination_playlist_id=$(echo ${response} | jq --raw-output '.id')
-destination_playlist_url=$(echo ${response} | jq --raw-output '.external_urls.spotify')
-echo "Created a new playlist, id: ${destination_playlist_id}"
+if [[ -n ${existing_destination_playlist_id} ]]
+then
+	destination_playlist_id="${existing_destination_playlist_id}"
+	response=$(curl ${CURL_OPTIONS} --header "${SPOTIFY_ACCEPT_HEADER}" --header "${spotify_authorization_header}" "${SPOTIFY_API_BASE_URL}/playlists/${destination_playlist_id}")
+	checkForErrorInResponse "${response}"
+	destination_playlist_url=$(echo ${response} | jq --raw-output '.external_urls.spotify')
+	existing_tracks=$(echo ${response} | jq --raw-output '.tracks.total')
+	echo "Resuming with existing playlist, id: ${destination_playlist_id}, existing tracks: ${existing_tracks}"
+	if [[ "${existing_tracks}" -gt 0 ]]
+	then
+		tracks_reversed=$(printf '%s\n' "${tracks_reversed}" | tail -n +$((existing_tracks + 1)))
+	fi
+else
+	body=$(jq --null-input --arg name "${destination_playlist_name}" --arg description "${destination_playlist_description}" '{name:$name, description:$description, public:true}')
+	response=$(curl ${CURL_OPTIONS} --request POST "${SPOTIFY_API_BASE_URL}/users/${current_spotify_user_id}/playlists" --header "${SPOTIFY_ACCEPT_HEADER}" --header "${spotify_authorization_header}" --header "${SPOTIFY_CONTENT_TYPE_HEADER}" --data "${body}")
+	checkForErrorInResponse "${response}"
+	destination_playlist_id=$(echo ${response} | jq --raw-output '.id')
+	destination_playlist_url=$(echo ${response} | jq --raw-output '.external_urls.spotify')
+	echo "Created a new playlist, id: ${destination_playlist_id}"
+fi
 
 #
 # add one track at a time with 2s delay + retry on rate limit
 #
-printf "Adding %s tracks to the new playlist: " "${nr_tracks}"
+remaining_tracks=$(printf '%s\n' "${tracks_reversed}" | wc -l | tr -d '[:space:]')
+if [[ -n ${existing_destination_playlist_id} ]]
+then
+	printf "Adding %s remaining tracks to the playlist: " "${remaining_tracks}"
+else
+	printf "Adding %s tracks to the new playlist: " "${remaining_tracks}"
+fi
 while read track
 do
 	retry_count=0

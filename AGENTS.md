@@ -14,12 +14,15 @@ This script (`reverse-playlist.sh`) was originally written for Linux. The follow
 8. **1 track per API request with 2s delay** — adds tracks one at a time so they get distinct timestamps for "Recently Added" sorting
 9. **Retry on 429/5xx** — on rate limit or server errors, waits 5s and retries up to 5 times
 10. **Process substitution instead of pipe** — `while read` loop uses `< <(...)` so `exit 1` properly stops the script (no subshell leak)
+11. **Resume support** — optional 4th parameter accepts an existing playlist ID to resume appending after a timeout
 
 ## Running
 
 ```bash
-./reverse-playlist.sh <playlist-id> [new-name] [new-description]
+./reverse-playlist.sh <playlist-id> [new-name] [new-description] [existing-playlist-id]
 ```
+
+The 4th parameter resumes appending to an existing playlist (skips already-added tracks).
 
 The script will open a browser for Spotify OAuth authorization.
 
